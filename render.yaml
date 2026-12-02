@@ -1,8 +1,9 @@
 services:
   - type: web
-    name: azer-assistant-api
+    name: azer-api
     runtime: python
-    plan: starter
+    plan: free
+    region: oregon
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
@@ -13,5 +14,3 @@ services:
         sync: false
       - key: OPENAI_MODEL
         value: gpt-4.1-mini
-      - key: DATABASE_PATH
-        value: /var/data/azer.db
