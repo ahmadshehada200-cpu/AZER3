@@ -1,0 +1,10 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+*.db
+.idea/
+.gradle/
+build/
+local.properties
+.DS_Store
