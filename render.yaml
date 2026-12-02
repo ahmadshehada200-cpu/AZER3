@@ -1,6 +1,8 @@
 services:
   - type: web
     name: azer-api
+    repo: https://github.com/ahmadshehada200-cpu/AZER3
+    branch: main
     runtime: python
     plan: free
     region: oregon
