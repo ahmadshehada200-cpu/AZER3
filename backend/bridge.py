@@ -46,8 +46,11 @@ def _db():
 def _auth(value: Optional[str], expected: str, label: str):
     if not expected:
         raise HTTPException(503, f"{label} is not configured")
-    supplied = (value or "").removeprefix("Bearer ").strip()
-    if not hmac.compare_digest(supplied, expected):
+    # Require the standard scheme; never accept a bare token.
+    if not value or not value.startswith("Bearer "):
+        raise HTTPException(401, "Invalid credentials")
+    supplied = value[len("Bearer "):].strip()
+    if not supplied or not hmac.compare_digest(supplied, expected):
         raise HTTPException(401, "Invalid credentials")
 
 
@@ -65,7 +68,7 @@ class CommandResult(BaseModel):
 
 @router.post("/commands")
 def enqueue_command(body: CommandRequest, authorization: Optional[str] = Header(default=None)):
-    """Admin endpoint. Call only after the user has explicitly approved this exact action in ChatGPT."""
+    """Admin endpoint. The trusted ChatGPT connector must obtain explicit user approval before calling."""
     _auth(authorization, ADMIN_TOKEN, "AZER_BRIDGE_ADMIN_TOKEN")
     if body.device_id != DEVICE_ID:
         raise HTTPException(400, "Unknown device")
@@ -92,17 +95,35 @@ def next_command(device_id: str, authorization: Optional[str] = Header(default=N
     now = datetime.now(timezone.utc).isoformat()
     conn = _db()
     try:
-        conn.execute("UPDATE bridge_commands SET state='expired' WHERE state='queued' AND expires_at < ?", (now,))
+        # Serialize claim operations so two polling workers cannot claim the same row.
+        conn.execute("BEGIN IMMEDIATE")
+        # A command has a five-minute total lifetime, including time spent running.
+        conn.execute(
+            "UPDATE bridge_commands SET state='expired' "
+            "WHERE state IN ('queued','running') AND expires_at < ?",
+            (now,),
+        )
         row = conn.execute(
-            "SELECT id, action, reason FROM bridge_commands WHERE device_id=? AND state='queued' AND expires_at >= ? ORDER BY created_at LIMIT 1",
+            "SELECT id, action, reason FROM bridge_commands "
+            "WHERE device_id=? AND state='queued' AND expires_at >= ? "
+            "ORDER BY created_at LIMIT 1",
             (device_id, now)
         ).fetchone()
         if row is None:
             conn.commit()
             return Response(status_code=204)
-        conn.execute("UPDATE bridge_commands SET state='running' WHERE id=? AND state='queued'", (row["id"],))
+        cur = conn.execute(
+            "UPDATE bridge_commands SET state='running' WHERE id=? AND state='queued' AND expires_at >= ?",
+            (row["id"], now),
+        )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return Response(status_code=204)
         conn.commit()
         return {"command_id": row["id"], "action": row["action"], "reason": row["reason"]}
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -112,15 +133,17 @@ def submit_result(body: CommandResult, device_id: str, authorization: Optional[s
     _auth(authorization, DEVICE_TOKEN, "AZER_BRIDGE_DEVICE_TOKEN")
     if device_id != DEVICE_ID:
         raise HTTPException(403, "Unknown device")
+    now = datetime.now(timezone.utc).isoformat()
     conn = _db()
     try:
         cur = conn.execute(
-            "UPDATE bridge_commands SET state=?, output=?, finished_at=? WHERE id=? AND device_id=? AND state='running'",
-            (body.state, body.output[:8000], datetime.now(timezone.utc).isoformat(), body.command_id, device_id)
+            "UPDATE bridge_commands SET state=?, output=?, finished_at=? "
+            "WHERE id=? AND device_id=? AND state='running' AND expires_at >= ?",
+            (body.state, body.output[:8000], now, body.command_id, device_id, now)
         )
         conn.commit()
         if cur.rowcount != 1:
-            raise HTTPException(404, "Running command not found")
+            raise HTTPException(404, "Running command not found or expired")
     finally:
         conn.close()
     return {"command_id": body.command_id, "state": body.state}
