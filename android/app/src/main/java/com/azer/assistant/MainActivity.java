@@ -7,7 +7,6 @@ import android.content.Intent;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.RecognitionListener;
-import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import java.util.Locale;
 import android.os.Bundle;
