@@ -57,6 +57,20 @@ def api(method, path, payload=None):
         raise RuntimeError("API returned HTTP " + str(exc.code)) from None
 
 
+def request_local_approval(command_id, action, reason, input_fn=input):
+    """Require an explicit, per-command confirmation at the Termux console."""
+    print("\nAZER wants to run one read-only diagnostic:")
+    print("  Action: " + str(action))
+    print("  Reason: " + str(reason))
+    print("  Command ID: " + str(command_id))
+    try:
+        answer = input_fn("Type YES to approve this command, or anything else to reject: ")
+    except (EOFError, KeyboardInterrupt):
+        print("\nNo approval received; command rejected.")
+        return False
+    return answer.strip() == "YES"
+
+
 def execute(action):
     # Deliberately no shell, eval, arbitrary paths, package installs, or network scans.
     if action == "whoami":
@@ -97,13 +111,18 @@ def main():
                 continue
             command_id = command["command_id"]
             action = command["action"]
-            print("\nApproved request received: " + action + " (" + command_id + ")")
-            try:
-                output = execute(action)
-                state = "done"
-            except Exception as exc:
-                output = type(exc).__name__ + ": " + str(exc)
+            reason = command.get("reason", "")
+            if not request_local_approval(command_id, action, reason):
+                output = "Rejected locally: explicit YES confirmation was not received."
                 state = "error"
+            else:
+                print("Local approval received for: " + action)
+                try:
+                    output = execute(action)
+                    state = "done"
+                except Exception as exc:
+                    output = type(exc).__name__ + ": " + str(exc)
+                    state = "error"
             api("POST", "/v1/bridge/device/result?" + query, {
                 "command_id": command_id, "state": state, "output": output[:8000]
             })
