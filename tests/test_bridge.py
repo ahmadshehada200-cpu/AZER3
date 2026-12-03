@@ -87,6 +87,16 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(status["state"], "done")
         self.assertEqual(status["output"], "Android / Termux test result")
 
+    def test_running_command_is_not_delivered_twice(self):
+        request = bridge.CommandRequest(
+            action="pwd", reason="check working directory", device_id="test-device"
+        )
+        queued = bridge.enqueue_command(request, authorization="Bearer test-admin-token")
+        first = bridge.next_command("test-device", authorization="Bearer test-device-token")
+        second = bridge.next_command("test-device", authorization="Bearer test-device-token")
+        self.assertEqual(first["command_id"], queued["command_id"])
+        self.assertEqual(second.status_code, 204)
+
     def test_expired_running_command_rejects_late_result(self):
         request = bridge.CommandRequest(
             action="pwd", reason="check working directory", device_id="test-device"
