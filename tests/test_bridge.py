@@ -11,6 +11,26 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from backend import bridge
+from termux import azer_bridge_agent
+
+
+class LocalApprovalTests(unittest.TestCase):
+    def test_only_exact_yes_approves(self):
+        self.assertTrue(azer_bridge_agent.request_local_approval(
+            "id-1", "pwd", "inspect working directory", input_fn=lambda _: "YES"
+        ))
+        for answer in ("yes", "y", " YES PLEASE", "", "no"):
+            with self.subTest(answer=answer):
+                self.assertFalse(azer_bridge_agent.request_local_approval(
+                    "id-1", "pwd", "inspect working directory", input_fn=lambda _, a=answer: a
+                ))
+
+    def test_eof_rejects_without_approval(self):
+        def no_input(_):
+            raise EOFError
+        self.assertFalse(azer_bridge_agent.request_local_approval(
+            "id-1", "pwd", "inspect working directory", input_fn=no_input
+        ))
 
 
 class BridgeTests(unittest.TestCase):
