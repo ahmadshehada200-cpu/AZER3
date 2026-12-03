@@ -4,6 +4,7 @@ Run with: python -m unittest discover -s tests -v
 """
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -38,11 +39,13 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             bridge.CommandRequest(action="shell", reason="run arbitrary command")
 
-    def test_admin_authentication_is_required(self):
+    def test_admin_authentication_requires_bearer_scheme(self):
         request = bridge.CommandRequest(action="pwd", reason="check working directory")
-        with self.assertRaises(HTTPException) as raised:
-            bridge.enqueue_command(request, authorization="Bearer wrong")
-        self.assertEqual(raised.exception.status_code, 401)
+        for header in ("test-admin-token", "Bearer wrong", None):
+            with self.subTest(header=header):
+                with self.assertRaises(HTTPException) as raised:
+                    bridge.enqueue_command(request, authorization=header)
+                self.assertEqual(raised.exception.status_code, 401)
 
     def test_device_authentication_and_identity_are_required(self):
         with self.assertRaises(HTTPException) as raised:
@@ -83,6 +86,31 @@ class BridgeTests(unittest.TestCase):
         )
         self.assertEqual(status["state"], "done")
         self.assertEqual(status["output"], "Android / Termux test result")
+
+    def test_expired_running_command_rejects_late_result(self):
+        request = bridge.CommandRequest(
+            action="pwd", reason="check working directory", device_id="test-device"
+        )
+        queued = bridge.enqueue_command(request, authorization="Bearer test-admin-token")
+        bridge.next_command("test-device", authorization="Bearer test-device-token")
+        expired = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        conn = bridge._db()
+        try:
+            conn.execute(
+                "UPDATE bridge_commands SET expires_at=? WHERE id=?",
+                (expired, queued["command_id"]),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        result = bridge.CommandResult(command_id=queued["command_id"], state="done", output="late")
+        with self.assertRaises(HTTPException) as raised:
+            bridge.submit_result(
+                result, device_id="test-device",
+                authorization="Bearer test-device-token",
+            )
+        self.assertEqual(raised.exception.status_code, 404)
 
     def test_empty_queue_returns_no_content_response(self):
         response = bridge.next_command("test-device", authorization="Bearer test-device-token")
