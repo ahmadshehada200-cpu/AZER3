@@ -38,3 +38,15 @@ This API and phone agent do not by themselves create a callable ChatGPT action. 
 ## Deployment note
 
 The Render service uses SQLite by default. On a free ephemeral filesystem, queued requests and results can be lost on restart or spin-down. Use a persistent database before relying on the bridge for important operations.
+
+
+## Tests
+
+Run the bridge unit tests locally with:
+
+```bash
+python -m pip install "fastapi>=0.115,<1.0" "pydantic>=2,<3"
+python -m unittest discover -s tests -v
+```
+
+GitHub Actions runs the same unit tests for pull requests that modify the bridge or its tests. These tests cover the allowlist, separate admin/device authentication, device identity, empty queues, and the full enqueue/poll/result/status lifecycle.
