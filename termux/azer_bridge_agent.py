@@ -12,10 +12,32 @@ import urllib.request
 from pathlib import Path
 
 API_BASE = os.environ.get("AZER_API_BASE", "").rstrip("/")
+DEFAULT_ALLOWED_HOST = "azer-api-41i7.onrender.com"
+ALLOWED_HOSTS = {item.strip().lower() for item in os.environ.get("AZER_API_ALLOWED_HOSTS", DEFAULT_ALLOWED_HOST).split(",") if item.strip()}
 DEVICE_TOKEN = os.environ.get("AZER_BRIDGE_DEVICE_TOKEN", "")
 DEVICE_ID = os.environ.get("AZER_BRIDGE_DEVICE_ID", "android-termux-1")
 POLL_SECONDS = 4
 LAB_DIR = Path.home() / "AZER-CyberLab"
+
+
+
+def validate_api_base(value, allowed_hosts):
+    """Reject unsafe API origins before attaching the device bearer token."""
+    parsed = urllib.parse.urlsplit(value)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("AZER_API_BASE has an invalid port.") from exc
+    if parsed.scheme != "https" or not host:
+        raise ValueError("AZER_API_BASE must be an HTTPS URL.")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("AZER_API_BASE must not contain credentials, query, or fragment.")
+    if parsed.path not in ("", "/") or port not in (None, 443):
+        raise ValueError("AZER_API_BASE must be an origin only, without a path or custom port.")
+    if host not in allowed_hosts:
+        raise ValueError("AZER_API_BASE host is not in AZER_API_ALLOWED_HOSTS.")
+    return "https://" + host
 
 
 def api(method, path, payload=None):
@@ -58,8 +80,11 @@ def execute(action):
 
 
 def main():
-    if not API_BASE.startswith("https://"):
-        raise SystemExit("AZER_API_BASE must use HTTPS.")
+    global API_BASE
+    try:
+        API_BASE = validate_api_base(API_BASE, ALLOWED_HOSTS)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     if not DEVICE_TOKEN:
         raise SystemExit("Set AZER_BRIDGE_DEVICE_TOKEN in the local environment.")
     print("AZER Bridge connected. Waiting for approved, allowlisted diagnostics. Ctrl+C to stop.")
