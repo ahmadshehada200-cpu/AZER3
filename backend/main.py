@@ -7,14 +7,15 @@ from openai import OpenAI
 from pydantic import BaseModel, Field
 from backend.security import scan_https_headers
 from backend.security_ai import analyze_security_report
-
 load_dotenv()
+from backend.bridge import router as bridge_router
 DB_PATH=os.getenv('DATABASE_PATH','./azer.db')
 TOKEN=os.getenv('AZER_API_TOKEN','')
 MODEL=os.getenv('OPENAI_MODEL','gpt-4.1-mini')
 KEY=os.getenv('OPENAI_API_KEY','')
 client=OpenAI(api_key=KEY) if KEY else None
-app=FastAPI(title='AZER API',version='1.2.0')
+app=FastAPI(title='AZER API',version='1.3.0')
+app.include_router(bridge_router)
 INSTRUCTIONS='أنت AZER، مساعد تنفيذي شخصي يتحدث العربية بوضوح واحتراف. كن دقيقاً وعملياً. لا تدّعِ قراءة البريد أو التقويم أو تنفيذ إجراء خارجي ما لم تكن الأداة متصلة ونفّذت الإجراء فعلاً. لا تكشف الأسرار ولا تطلب إرسالها في المحادثة. قبل أي إجراء خارجي مؤثر اعرض ملخصاً واطلب موافقة صريحة. اذكر حدود قدراتك بصدق.'
 class ChatRequest(BaseModel):
  message:str=Field(min_length=1,max_length=12000)
@@ -31,7 +32,7 @@ def auth(value):
  if not TOKEN: raise HTTPException(503,'Server authentication is not configured')
  if value != 'Bearer '+TOKEN: raise HTTPException(401,'Invalid or missing bearer token')
 @app.get('/health')
-def health(): return {'status':'ok','service':'AZER API','version':'1.2.0'}
+def health(): return {'status':'ok','service':'AZER API','version':'1.3.0'}
 @app.post('/v1/chat',response_model=ChatResponse)
 def chat(body:ChatRequest,authorization:Optional[str]=Header(default=None)):
  auth(authorization)

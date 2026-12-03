@@ -1,0 +1,32 @@
+name: AZER Bridge tests
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - "backend/bridge.py"
+      - "termux/**"
+      - "tests/**"
+      - ".github/workflows/bridge-tests.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "backend/bridge.py"
+      - "termux/**"
+      - "tests/**"
+      - ".github/workflows/bridge-tests.yml"
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        run: python -m pip install "fastapi>=0.115,<1.0" "pydantic>=2,<3"
+      - name: Run bridge unit tests
+        run: python -m unittest discover -s tests -v
