@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""AZER Termux Bridge agent. Executes only fixed, read-only diagnostic actions."""
+import getpass
+import json
+import os
+import platform
+import shutil
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+API_BASE = os.environ.get("AZER_API_BASE", "").rstrip("/")
+DEVICE_TOKEN = os.environ.get("AZER_BRIDGE_DEVICE_TOKEN", "")
+DEVICE_ID = os.environ.get("AZER_BRIDGE_DEVICE_ID", "android-termux-1")
+POLL_SECONDS = 4
+LAB_DIR = Path.home() / "AZER-CyberLab"
+
+
+def api(method, path, payload=None):
+    url = API_BASE + path
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(
+        url, data=data, method=method,
+        headers={"Authorization": "Bearer " + DEVICE_TOKEN, "Content-Type": "application/json"}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            raw = response.read()
+            return response.status, json.loads(raw.decode()) if raw else None
+    except urllib.error.HTTPError as exc:
+        if exc.code == 204:
+            return 204, None
+        raise RuntimeError("API returned HTTP " + str(exc.code)) from None
+
+
+def execute(action):
+    # Deliberately no shell, eval, arbitrary paths, package installs, or network scans.
+    if action == "whoami":
+        return getpass.getuser()
+    if action == "pwd":
+        return str(Path.cwd())
+    if action == "system_info":
+        return platform.platform()
+    if action == "storage":
+        usage = shutil.disk_usage(Path.home())
+        return "total=%s bytes; used=%s bytes; free=%s bytes" % (usage.total, usage.used, usage.free)
+    if action == "lab_tree":
+        if not LAB_DIR.exists():
+            return "AZER-CyberLab directory does not exist yet."
+        lines = []
+        for path in sorted(LAB_DIR.iterdir()):
+            suffix = "/" if path.is_dir() else ""
+            lines.append(path.name + suffix)
+        return "\n".join(lines[:80]) or "(empty)"
+    raise ValueError("Action is not allowlisted")
+
+
+def main():
+    if not API_BASE.startswith("https://"):
+        raise SystemExit("AZER_API_BASE must use HTTPS.")
+    if not DEVICE_TOKEN:
+        raise SystemExit("Set AZER_BRIDGE_DEVICE_TOKEN in the local environment.")
+    print("AZER Bridge connected. Waiting for approved, allowlisted diagnostics. Ctrl+C to stop.")
+    while True:
+        try:
+            query = urllib.parse.urlencode({"device_id": DEVICE_ID})
+            status, command = api("GET", "/v1/bridge/device/next?" + query)
+            if status == 204 or not command:
+                time.sleep(POLL_SECONDS)
+                continue
+            command_id = command["command_id"]
+            action = command["action"]
+            print("\nApproved request received: " + action + " (" + command_id + ")")
+            try:
+                output = execute(action)
+                state = "done"
+            except Exception as exc:
+                output = type(exc).__name__ + ": " + str(exc)
+                state = "error"
+            api("POST", "/v1/bridge/device/result?" + query, {
+                "command_id": command_id, "state": state, "output": output[:8000]
+            })
+            print("Result sent to AZER API: " + state)
+        except KeyboardInterrupt:
+            print("\nAZER Bridge stopped.")
+            return
+        except Exception as exc:
+            print("Bridge connection error: " + str(exc))
+            time.sleep(8)
+
+
+if __name__ == "__main__":
+    main()
