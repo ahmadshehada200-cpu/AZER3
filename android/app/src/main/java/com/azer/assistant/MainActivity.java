@@ -1,6 +1,15 @@
 package com.azer.assistant;
 
 import android.app.Activity;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.content.Intent;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.RecognitionListener;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import java.util.Locale;
 import android.os.Bundle;
 import android.graphics.Color;
 import android.view.Gravity;
@@ -34,6 +43,9 @@ public class MainActivity extends Activity {
     String cid;
     SharedPreferences prefs;
     ExecutorService worker = Executors.newSingleThreadExecutor();
+    private SpeechRecognizer speechRecognizer;
+    private TextToSpeech tts;
+    private static final int REQ_AUDIO = 7101;
 
     private EditText field(String hint) {
         EditText e = new EditText(this);
@@ -46,6 +58,7 @@ public class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle b) {
         super.onCreate(b);
+        tts = new TextToSpeech(this, result -> { if (result == TextToSpeech.SUCCESS) tts.setLanguage(new Locale("ar")); });
         prefs = getSharedPreferences("azer", MODE_PRIVATE);
         cid = prefs.getString("conversation_id", UUID.randomUUID().toString());
 
@@ -114,7 +127,73 @@ public class MainActivity extends Activity {
         root.addView(send);
         send.setOnClickListener(v -> send());
 
+        Button voice = new Button(this);
+        voice.setText("🎙 التحدث إلى AZER");
+        root.addView(voice);
+        voice.setOnClickListener(v -> startVoiceInput());
+
         setContentView(root);
+    }
+
+
+    private void startVoiceInput() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            status.setText("خدمة التعرف على الكلام غير متاحة على هذا الجهاز");
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+            return;
+        }
+        if (speechRecognizer != null) speechRecognizer.destroy();
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        speechRecognizer.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle params) { runOnUiThread(() -> status.setText("AZER يستمع الآن...")); }
+            @Override public void onBeginningOfSpeech() {}
+            @Override public void onRmsChanged(float rmsdB) {}
+            @Override public void onBufferReceived(byte[] buffer) {}
+            @Override public void onEndOfSpeech() { runOnUiThread(() -> status.setText("جارٍ فهم كلامك...")); }
+            @Override public void onError(int error) { runOnUiThread(() -> status.setText("لم أتمكن من فهم الصوت. اضغط للتحدث مجدداً.")); }
+            @Override public void onResults(Bundle results) {
+                java.util.ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (matches == null || matches.isEmpty()) return;
+                String spoken = matches.get(0).trim();
+                String normalized = spoken.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").toLowerCase(Locale.ROOT);
+                if (normalized.contains("يا ازر") || normalized.contains("يا ايزر")) {
+                    String command = spoken.replace("يا أزر", "").replace("يا ازر", "").replace("يا AZER", "").trim();
+                    if (command.isEmpty()) {
+                        speak("نعم، أنا هنا. ماذا تريد مني؟");
+                        runOnUiThread(() -> status.setText("AZER جاهز لأمرك"));
+                    } else {
+                        runOnUiThread(() -> { message.setText(command); send(); });
+                    }
+                } else {
+                    runOnUiThread(() -> status.setText("قل: يا AZER ثم اذكر طلبك."));
+                }
+            }
+            @Override public void onPartialResults(Bundle partialResults) {}
+            @Override public void onEvent(int eventType, Bundle params) {}
+        });
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar");
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar");
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
+        speechRecognizer.startListening(intent);
+    }
+
+    private void speak(String text) {
+        if (tts != null) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "azer-voice");
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_AUDIO && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startVoiceInput();
+        } else if (requestCode == REQ_AUDIO) {
+            status.setText("يحتاج AZER إلى إذن الميكروفون لتلقي أوامرك الصوتية");
+        }
     }
 
     private SecretKey getOrCreateSecretKey() throws Exception {
@@ -238,6 +317,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         worker.shutdown();
+        if (speechRecognizer != null) speechRecognizer.destroy();
+        if (tts != null) tts.shutdown();
         super.onDestroy();
     }
 }
