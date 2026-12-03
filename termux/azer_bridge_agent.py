@@ -57,6 +57,20 @@ def api(method, path, payload=None):
         raise RuntimeError("API returned HTTP " + str(exc.code)) from None
 
 
+def request_local_approval(command_id, action, reason, input_fn=input):
+    """Require an explicit, per-command confirmation at the Termux console."""
+    print("\\nAZER wants to run one read-only diagnostic:")
+    print("  Action: " + str(action))
+    print("  Reason: " + str(reason))
+    print("  Command ID: " + str(command_id))
+    try:
+        answer = input_fn("Type YES to approve this command, or anything else to reject: ")
+    except (EOFError, KeyboardInterrupt):
+        print("\\nNo approval received; command rejected.")
+        return False
+    return answer.strip() == "YES"
+
+
 def execute(action):
     # Deliberately no shell, eval, arbitrary paths, package installs, or network scans.
     if action == "whoami":
