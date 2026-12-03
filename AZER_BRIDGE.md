@@ -50,3 +50,12 @@ python -m unittest discover -s tests -v
 ```
 
 GitHub Actions runs the same unit tests for pull requests that modify the bridge or its tests. These tests cover the allowlist, separate admin/device authentication, device identity, empty queues, and the full enqueue/poll/result/status lifecycle.
+
+
+## Security review hardening
+
+- Both API roles require the explicit `Bearer` authorization scheme; bare tokens are rejected.
+- Device polling claims a queued row inside a SQLite `BEGIN IMMEDIATE` transaction to serialize concurrent pollers.
+- Commands expire after five minutes, including while running. Results arriving after expiry are rejected, so abandoned work cannot remain active indefinitely.
+- The API cannot independently prove that a human approved an action. The future trusted ChatGPT connector must obtain explicit approval for the exact action before calling the admin endpoint. Do not expose the admin token to the phone or to an untrusted client.
+- The current unit tests validate selected API functions directly; they are not a full end-to-end deployment or penetration test.
