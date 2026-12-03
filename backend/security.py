@@ -12,7 +12,6 @@ import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
 from typing import Any
-from urllib.parse import urlsplit
 
 
 @dataclass
@@ -38,9 +37,8 @@ def _allowed_hosts() -> set[str]:
 
 
 def _validate_public_host(host: str) -> None:
-    allowed = _allowed_hosts()
     normalized = host.lower().rstrip(".")
-    if not allowed or normalized not in allowed:
+    if normalized not in _allowed_hosts():
         raise ValueError("Target host is not in AZER_SECURITY_ALLOWED_HOSTS.")
     try:
         addresses = {item[4][0] for item in socket.getaddrinfo(normalized, 443, type=socket.SOCK_STREAM)}
@@ -49,8 +47,7 @@ def _validate_public_host(host: str) -> None:
     if not addresses:
         raise ValueError("Target hostname has no resolved addresses.")
     for address in addresses:
-        ip = ipaddress.ip_address(address)
-        if not ip.is_global:
+        if not ipaddress.ip_address(address).is_global:
             raise ValueError("Target resolves to a non-public IP address; scan blocked.")
 
 
@@ -97,7 +94,8 @@ def scan_https_headers(host: str) -> dict[str, Any]:
         if header not in normalized_headers:
             findings.append(Finding(header, severity, title, detail, recommendation))
 
-    if "x-frame-options" not in normalized_headers and "frame-ancestors" not in normalized_headers.get("content-security-policy", "").lower():
+    csp = normalized_headers.get("content-security-policy", "").lower()
+    if "x-frame-options" not in normalized_headers and "frame-ancestors" not in csp:
         findings.append(Finding(
             "clickjacking-protection", "medium", "No clear anti-framing policy detected",
             "Neither X-Frame-Options nor CSP frame-ancestors was detected.",
