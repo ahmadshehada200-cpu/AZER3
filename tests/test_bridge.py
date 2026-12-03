@@ -1,0 +1,93 @@
+"""Unit tests for the AZER Bridge allowlisted command lifecycle.
+
+Run with: python -m unittest discover -s tests -v
+"""
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from backend import bridge
+
+
+class BridgeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.old_values = {
+            "DB_PATH": bridge.DB_PATH,
+            "ADMIN_TOKEN": bridge.ADMIN_TOKEN,
+            "DEVICE_TOKEN": bridge.DEVICE_TOKEN,
+            "DEVICE_ID": bridge.DEVICE_ID,
+        }
+        bridge.DB_PATH = str(Path(self.temp_dir.name) / "bridge.sqlite3")
+        bridge.ADMIN_TOKEN = "test-admin-token"
+        bridge.DEVICE_TOKEN = "test-device-token"
+        bridge.DEVICE_ID = "test-device"
+
+    def tearDown(self):
+        for name, value in self.old_values.items():
+            setattr(bridge, name, value)
+        self.temp_dir.cleanup()
+
+    def test_only_allowlisted_actions_can_be_requested(self):
+        for action in sorted(bridge.ACTIONS):
+            request = bridge.CommandRequest(action=action, reason="approved diagnostic")
+            self.assertEqual(request.action, action)
+        with self.assertRaises(ValidationError):
+            bridge.CommandRequest(action="shell", reason="run arbitrary command")
+
+    def test_admin_authentication_is_required(self):
+        request = bridge.CommandRequest(action="pwd", reason="check working directory")
+        with self.assertRaises(HTTPException) as raised:
+            bridge.enqueue_command(request, authorization="Bearer wrong")
+        self.assertEqual(raised.exception.status_code, 401)
+
+    def test_device_authentication_and_identity_are_required(self):
+        with self.assertRaises(HTTPException) as raised:
+            bridge.next_command("test-device", authorization="Bearer wrong")
+        self.assertEqual(raised.exception.status_code, 401)
+        with self.assertRaises(HTTPException) as raised:
+            bridge.next_command("other-device", authorization="Bearer test-device-token")
+        self.assertEqual(raised.exception.status_code, 403)
+
+    def test_command_lifecycle(self):
+        request = bridge.CommandRequest(
+            action="system_info",
+            reason="inspect local operating system",
+            device_id="test-device",
+        )
+        queued = bridge.enqueue_command(request, authorization="Bearer test-admin-token")
+        self.assertEqual(queued["state"], "queued")
+
+        command = bridge.next_command("test-device", authorization="Bearer test-device-token")
+        self.assertEqual(command["command_id"], queued["command_id"])
+        self.assertEqual(command["action"], "system_info")
+
+        result = bridge.CommandResult(
+            command_id=queued["command_id"],
+            state="done",
+            output="Android / Termux test result",
+        )
+        submitted = bridge.submit_result(
+            result,
+            device_id="test-device",
+            authorization="Bearer test-device-token",
+        )
+        self.assertEqual(submitted["state"], "done")
+
+        status = bridge.command_status(
+            queued["command_id"],
+            authorization="Bearer test-admin-token",
+        )
+        self.assertEqual(status["state"], "done")
+        self.assertEqual(status["output"], "Android / Termux test result")
+
+    def test_empty_queue_returns_no_content_response(self):
+        response = bridge.next_command("test-device", authorization="Bearer test-device-token")
+        self.assertEqual(response.status_code, 204)
+
+
+if __name__ == "__main__":
+    unittest.main()
