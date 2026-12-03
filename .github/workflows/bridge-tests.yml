@@ -7,12 +7,14 @@ on:
   pull_request:
     paths:
       - "backend/bridge.py"
+      - "termux/**"
       - "tests/**"
       - ".github/workflows/bridge-tests.yml"
   push:
     branches: ["main"]
     paths:
       - "backend/bridge.py"
+      - "termux/**"
       - "tests/**"
       - ".github/workflows/bridge-tests.yml"
 
