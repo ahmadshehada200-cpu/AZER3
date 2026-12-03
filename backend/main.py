@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException
 from openai import OpenAI
 from pydantic import BaseModel, Field
+from backend.security import scan_https_headers
 
 load_dotenv()
 DB_PATH=os.getenv('DATABASE_PATH','./azer.db')
@@ -12,7 +13,7 @@ TOKEN=os.getenv('AZER_API_TOKEN','')
 MODEL=os.getenv('OPENAI_MODEL','gpt-4.1-mini')
 KEY=os.getenv('OPENAI_API_KEY','')
 client=OpenAI(api_key=KEY) if KEY else None
-app=FastAPI(title='AZER API',version='1.0.0')
+app=FastAPI(title='AZER API',version='1.1.0')
 INSTRUCTIONS='أنت AZER، مساعد تنفيذي شخصي يتحدث العربية بوضوح واحتراف. كن دقيقاً وعملياً. لا تدّعِ قراءة البريد أو التقويم أو تنفيذ إجراء خارجي ما لم تكن الأداة متصلة ونفّذت الإجراء فعلاً. لا تكشف الأسرار ولا تطلب إرسالها في المحادثة. قبل أي إجراء خارجي مؤثر اعرض ملخصاً واطلب موافقة صريحة. اذكر حدود قدراتك بصدق.'
 class ChatRequest(BaseModel):
  message:str=Field(min_length=1,max_length=12000)
@@ -20,6 +21,8 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
  conversation_id:str
  response:str
+class SecurityScanRequest(BaseModel):
+ host:str=Field(min_length=1,max_length=253,description='Hostname only; must be configured in AZER_SECURITY_ALLOWED_HOSTS.')
 def db():
  Path(DB_PATH).parent.mkdir(parents=True,exist_ok=True)
  c=sqlite3.connect(DB_PATH); c.execute('CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, previous_response_id TEXT)'); c.commit(); return c
@@ -43,3 +46,10 @@ def chat(body:ChatRequest,authorization:Optional[str]=Header(default=None)):
  except HTTPException: raise
  except Exception as exc: raise HTTPException(502,'AI request failed: '+type(exc).__name__)
  finally: c.close()
+@app.post('/v1/security/scan')
+def security_scan(body:SecurityScanRequest,authorization:Optional[str]=Header(default=None)):
+ auth(authorization)
+ try:
+  return scan_https_headers(body.host)
+ except ValueError as exc:
+  raise HTTPException(400,str(exc))
