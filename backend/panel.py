@@ -6,7 +6,7 @@ import json
 import os
 import secrets
 import time
-from collections import defaultdict, deque
+from collections import deque
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
