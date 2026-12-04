@@ -6,7 +6,9 @@ import os
 import unittest
 from unittest.mock import patch
 
-from fastapi import HTTPException, Request
+from collections import deque
+
+from fastapi import HTTPException, Request, Response
 
 from backend import panel
 
@@ -94,7 +96,7 @@ class PanelSecurityTests(unittest.TestCase):
         self.assertLessEqual(len(panel._login_failures), panel.MAX_TRACKED_LOGIN_IPS)
 
         panel._login_failures.clear()
-        stale = panel.deque([now - panel.LOGIN_WINDOW_SECONDS - 1])
+        stale = deque([now - panel.LOGIN_WINDOW_SECONDS - 1])
         panel._login_failures["stale-client"] = stale
         panel._login_bucket("fresh-client", now)
         self.assertNotIn("stale-client", panel._login_failures)
@@ -106,9 +108,7 @@ class PanelSecurityTests(unittest.TestCase):
             "origin": "https://azer.example",
         })
         with self.assertRaises(HTTPException) as raised:
-            panel.login(panel.LoginRequest(password="incorrect"), request, __import__(
-                "fastapi"
-            ).Response())
+            panel.login(panel.LoginRequest(password="incorrect"), request, Response())
         self.assertEqual(raised.exception.status_code, 401)
         self.assertEqual(len(panel._login_failures["127.0.0.1"]), 1)
 
