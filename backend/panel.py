@@ -20,7 +20,8 @@ COOKIE_NAME = "azer_control_session"
 SESSION_SECONDS = 8 * 60 * 60
 LOGIN_WINDOW_SECONDS = 15 * 60
 LOGIN_MAX_FAILURES = 5
-_login_failures = defaultdict(deque)
+_login_failures = {}
+MAX_TRACKED_LOGIN_IPS = 2048
 
 ACTIONS = {
     "whoami": "هوية المستخدم",
@@ -33,6 +34,20 @@ ACTIONS = {
 
 class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
+
+
+def _login_bucket(ip: str, now: float):
+    # Prune stale entries globally and cap unique client keys to bound memory use.
+    for key, bucket in list(_login_failures.items()):
+        while bucket and now - bucket[0] > LOGIN_WINDOW_SECONDS:
+            bucket.popleft()
+        if not bucket:
+            _login_failures.pop(key, None)
+    if ip not in _login_failures and len(_login_failures) >= MAX_TRACKED_LOGIN_IPS:
+        oldest_key = next(iter(_login_failures), None)
+        if oldest_key is not None:
+            _login_failures.pop(oldest_key, None)
+    return _login_failures.setdefault(ip, deque())
 
 
 def _secrets():
@@ -125,9 +140,7 @@ def login(body: LoginRequest, request: Request, response: Response):
     password, _, _ = _secrets()
     ip = request.client.host if request.client else "unknown"
     now = time.time()
-    failures = _login_failures[ip]
-    while failures and now - failures[0] > LOGIN_WINDOW_SECONDS:
-        failures.popleft()
+    failures = _login_bucket(ip, now)
     if len(failures) >= LOGIN_MAX_FAILURES:
         raise HTTPException(429, "محاولات كثيرة؛ انتظر 15 دقيقة")
     if not hmac.compare_digest(body.password, password):
