@@ -153,20 +153,24 @@ def logout(request: Request, response: Response):
 
 
 @router.post("/control/api/commands")
-def create_command(body: bridge.CommandRequest, request: Request):
+def create_command(body: bridge.CommandRequest, request: Request, response: Response):
     _same_origin(request)
     _require_csrf(request)
     _, admin_token, _ = _secrets()
     # Calls the existing narrow allowlisted bridge handler; no shell or arbitrary command path.
-    return bridge.enqueue_command(body, authorization=f"Bearer {admin_token}")
+    result = bridge.enqueue_command(body, authorization=f"Bearer {admin_token}")
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.get("/control/api/commands/{command_id}")
-def get_command(command_id: str, request: Request):
+def get_command(command_id: str, request: Request, response: Response):
     if not _session(request):
         raise HTTPException(401, "انتهت الجلسة؛ سجّل الدخول مجدداً")
     _, admin_token, _ = _secrets()
-    return bridge.command_status(command_id, authorization=f"Bearer {admin_token}")
+    result = bridge.command_status(command_id, authorization=f"Bearer {admin_token}")
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 def _login_page(nonce: str) -> str:
