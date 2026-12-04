@@ -102,6 +102,36 @@ class PanelSecurityTests(unittest.TestCase):
         self.assertNotIn("stale-client", panel._login_failures)
         self.assertIn("fresh-client", panel._login_failures)
 
+    def test_successful_login_sets_secure_http_only_session_cookie(self):
+        request = make_request({
+            "host": "azer.example",
+            "origin": "https://azer.example",
+        })
+        response = Response()
+        result = panel.login(
+            panel.LoginRequest(password="unit-test-panel-password"),
+            request,
+            response,
+        )
+        self.assertTrue(result["ok"])
+        cookie = response.headers["set-cookie"].lower()
+        self.assertIn("httponly", cookie)
+        self.assertIn("secure", cookie)
+        self.assertIn("samesite=strict", cookie)
+        self.assertIn("path=/control", cookie)
+
+    def test_login_lockout_after_five_failed_attempts(self):
+        request = make_request({
+            "host": "azer.example",
+            "origin": "https://azer.example",
+        })
+        for _ in range(panel.LOGIN_MAX_FAILURES):
+            with self.assertRaises(HTTPException):
+                panel.login(panel.LoginRequest(password="incorrect"), request, Response())
+        with self.assertRaises(HTTPException) as raised:
+            panel.login(panel.LoginRequest(password="incorrect"), request, Response())
+        self.assertEqual(raised.exception.status_code, 429)
+
     def test_login_rejects_wrong_password_and_counts_failure(self):
         request = make_request({
             "host": "azer.example",
