@@ -95,13 +95,13 @@ def day_key(timestamp_ms):
     return datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc).date().isoformat()
 
 
-def adverse_fill(price, side, is_entry):
+def adverse_fill(price, side, is_entry, slippage_rate=SLIPPAGE_RATE):
     # LONG entry / SHORT exit pay higher; SHORT entry / LONG exit receive lower.
     upward = (side == "LONG" and is_entry) or (side == "SHORT" and not is_entry)
-    return price * (1 + SLIPPAGE_RATE if upward else 1 - SLIPPAGE_RATE)
+    return price * (1 + slippage_rate if upward else 1 - slippage_rate)
 
 
-def run_backtest(rows):
+def run_backtest(rows, allowed_sides=None, trend_period=None, fee_rate=FEE_RATE, slippage_rate=SLIPPAGE_RATE):
     if len(rows) < 40:
         raise ValueError(f"Need at least 40 closed candles; received {len(rows)}")
 
@@ -111,6 +111,8 @@ def run_backtest(rows):
     opens = [float(r[1]) for r in rows]
     fast, slow = ema(closes, 9), ema(closes, 21)
     atrs = atr_values(rows, 14)
+    trend = ema(closes, trend_period) if trend_period else None
+    allowed_sides = set(allowed_sides or ("LONG", "SHORT"))
 
     equity = START_EQUITY
     peak = equity
@@ -139,8 +141,15 @@ def run_backtest(rows):
                 continue
 
             side = "LONG" if crossed_up else "SHORT"
+            if side not in allowed_sides:
+                continue
+            if trend is not None:
+                if side == "LONG" and closes[prev] <= trend[prev]:
+                    continue
+                if side == "SHORT" and closes[prev] >= trend[prev]:
+                    continue
             raw_entry = opens[i]
-            entry = adverse_fill(raw_entry, side, True)
+            entry = adverse_fill(raw_entry, side, True, slippage_rate)
             stop_distance = 1.5 * volatility
             risk_cash = equity * RISK_FRACTION
             qty = min(risk_cash / stop_distance,
@@ -151,7 +160,7 @@ def run_backtest(rows):
             stop = entry - stop_distance if side == "LONG" else entry + stop_distance
             target = entry + 2 * stop_distance if side == "LONG" else entry - 2 * stop_distance
             position = Position(side, qty, entry, stop, target,
-                                notional * FEE_RATE, ts)
+                                notional * fee_rate, ts)
 
         # Conservative intrabar assumption: if stop and target both touch, stop wins.
         pos = position
@@ -169,10 +178,10 @@ def run_backtest(rows):
                 raw_exit, exit_reason = pos.target, "TARGET"
 
         if exit_reason:
-            exit_price = adverse_fill(raw_exit, pos.side, False)
+            exit_price = adverse_fill(raw_exit, pos.side, False, slippage_rate)
             direction = 1 if pos.side == "LONG" else -1
             gross = (exit_price - pos.entry) * pos.qty * direction
-            exit_fee = exit_price * pos.qty * FEE_RATE
+            exit_fee = exit_price * pos.qty * fee_rate
             fees = pos.entry_fee + exit_fee
             net = gross - fees
             equity = round(equity + net, 10)
@@ -192,10 +201,10 @@ def run_backtest(rows):
     # Mark any remaining open trade to the last close; this is not an intrabar stop fill.
     if position is not None:
         pos = position
-        exit_price = adverse_fill(closes[-1], pos.side, False)
+        exit_price = adverse_fill(closes[-1], pos.side, False, slippage_rate)
         direction = 1 if pos.side == "LONG" else -1
         gross = (exit_price - pos.entry) * pos.qty * direction
-        exit_fee = exit_price * pos.qty * FEE_RATE
+        exit_fee = exit_price * pos.qty * fee_rate
         fees = pos.entry_fee + exit_fee
         net = gross - fees
         equity = round(equity + net, 10)
@@ -227,8 +236,9 @@ def run_backtest(rows):
         "max_drawdown_pct": round(max_drawdown * 100, 4),
         "fees_and_slippage": {
             "fee_rate_per_side": FEE_RATE,
-            "slippage_rate_per_fill": SLIPPAGE_RATE,
+            "slippage_rate_per_fill": slippage_rate,
         },
+        "configuration": {"allowed_sides": sorted(allowed_sides), "trend_period": trend_period},
         "daily_loss_limit_pct": MAX_DAILY_LOSS_FRACTION * 100,
         "blocked_days": sorted(blocked_days),
         "trade_log": trades,
